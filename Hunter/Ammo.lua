@@ -6,6 +6,7 @@
 
 local HA = AloiseAuras
 local M = {}
+M.class = "HUNTER"
 
 M.defaults = {
     ammo = {

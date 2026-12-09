@@ -101,14 +101,16 @@ local function BuildOptionsPanel()
 
     local anchor = sub
     for _, mod in pairs(AA.modules) do
-        if mod.BuildOptions then
+        if mod.BuildOptions and (not mod.class or mod.class == wt.currentClass) then
             anchor = mod.BuildOptions(panel, anchor) or anchor
         end
     end
 
     panel.refresh = function()
         for _, mod in pairs(AA.modules) do
-            if mod.RefreshOptions then mod.RefreshOptions() end
+            if mod.RefreshOptions and (not mod.class or mod.class == wt.currentClass) then
+                mod.RefreshOptions()
+            end
         end
     end
 
@@ -167,6 +169,16 @@ SlashCmdList.ALOISEAURAS = function(msg)
     msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local cmd, rest = msg:match("^(%S+)%s*(.-)$")
     cmd = cmd and cmd:lower() or ""
+
+    if cmd == "unlock" or cmd == "lock" then
+        for _, mod in pairs(AA.modules) do
+            if mod.SetUnlocked and (not mod.class or mod.class == wt.currentClass) then
+                mod.SetUnlocked(cmd == "unlock")
+            end
+        end
+        print("|cff33ff99AloiseAuras|r: all addon displays " .. (cmd == "unlock" and "unlocked. Drag to move." or "locked."))
+        return
+    end
 
     for _, mod in pairs(AA.modules) do
         if mod.HandleSlash and mod.HandleSlash(cmd, rest) then

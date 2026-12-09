@@ -1,4 +1,4 @@
-## Interface: 110000
+## Interface: 16001
 ## Title: AloiseAuras
 ## Notes: Utility modules including Hunter-specific auras, tracking auto-swap, trainer auto-buy, and ammo restock.
 ## Author: AloiseAuras
@@ -7,7 +7,12 @@
 
 AloiseAuras.lua
 Hunter\Spells.lua
+Druid\Spells.lua
+Modules\ResourceTracker.lua
 Hunter\Cheetah.lua
 Hunter\Tracking.lua
 Hunter\Ammo.lua
 Modules\Trainer.lua
+Modules\AuraTracker.lua
+Modules\configSetup.lua
+Modules\Setup.lua

@@ -13,12 +13,11 @@ local M = {}
 M.defaults = {
     trainer = {
         enabled = true,
-        -- Array of lowercase spell names to auto-buy. Stored lowercase so
-        -- lookups are O(1)-ish and case-insensitive against trainer names.
-        spells = {},
-        -- Set to true after the initial default whitelist has been seeded, so
-        -- we don't repopulate it if the user intentionally clears the list.
-        seeded = false,
+        -- The class's default auto-buy spells are derived live from the loaded
+        -- spell table, never stored. We only persist the user's deltas, keyed by
+        -- lowercase name: defaults they switched off, and extras they added.
+        optOut = {},
+        extra = {},
     },
 }
 
@@ -45,32 +44,68 @@ local function ResolveEntry(input)
     return NormalizeName(input)
 end
 
-local function Contains(name)
-    if not name then return false end
-    for _, v in ipairs(db.trainer.spells) do
-        if v == name then return true end
+-- Set of lowercase default spell names for the currently loaded class, built
+-- once from wt.SpellsByLevel (only the matching class's file populates it).
+local classDefaults
+local function ClassDefaults()
+    if classDefaults then return classDefaults end
+    classDefaults = {}
+    if wt and wt.SpellsByLevel then
+        for _, entries in pairs(wt.SpellsByLevel) do
+            for _, entry in ipairs(entries) do
+                if entry.train then
+                    local norm = NormalizeName(HA.Spell.Name(entry.id))
+                    if norm then classDefaults[norm] = true end
+                end
+            end
+        end
     end
-    return false
+    return classDefaults
+end
+
+-- Effective whitelist = (class defaults minus opt-outs) plus user extras.
+local function IsWhitelisted(name)
+    if not name then return false end
+    if db.trainer.extra[name] then return true end
+    if db.trainer.optOut[name] then return false end
+    return ClassDefaults()[name] == true
+end
+
+local function SetWhitelisted(name, want)
+    if not name then return end
+    if ClassDefaults()[name] then
+        db.trainer.optOut[name] = (not want) and true or nil
+        db.trainer.extra[name] = nil
+    else
+        db.trainer.extra[name] = want and true or nil
+        db.trainer.optOut[name] = nil
+    end
+end
+
+local function EffectiveList()
+    local out = {}
+    for name in pairs(ClassDefaults()) do
+        if not db.trainer.optOut[name] then out[#out + 1] = name end
+    end
+    for name in pairs(db.trainer.extra) do out[#out + 1] = name end
+    table.sort(out)
+    return out
 end
 
 local function AddEntry(input)
     local name = ResolveEntry(input)
     if not name then return false, "could not resolve" end
-    if Contains(name) then return false, "already in list" end
-    table.insert(db.trainer.spells, name)
+    if IsWhitelisted(name) then return false, "already in list" end
+    SetWhitelisted(name, true)
     return true, name
 end
 
 local function RemoveEntry(input)
     local name = ResolveEntry(input)
     if not name then return false, "could not resolve" end
-    for i, v in ipairs(db.trainer.spells) do
-        if v == name then
-            table.remove(db.trainer.spells, i)
-            return true, name
-        end
-    end
-    return false, "not in list"
+    if not IsWhitelisted(name) then return false, "not in list" end
+    SetWhitelisted(name, false)
+    return true, name
 end
 
 --------------------------------------------------------------------------------
@@ -89,7 +124,6 @@ end
 
 local function BuyMatchingServices()
     if not db.trainer.enabled then return end
-    if #db.trainer.spells == 0 then return end
     if not GetNumTrainerServices or not GetTrainerServiceInfo or not BuyTrainerService then return end
 
     EnsureAvailableFilter()
@@ -105,7 +139,7 @@ local function BuyMatchingServices()
         local name, category = GetTrainerServiceInfo(i)
         if name and category == "available" then
             local norm = NormalizeName(name)
-            if norm and Contains(norm) and not attemptedThisVisit[norm] then
+            if norm and IsWhitelisted(norm) and not attemptedThisVisit[norm] then
                 attemptedThisVisit[norm] = true
                 if pcall(BuyTrainerService, i) then
                     bought = bought + 1
@@ -138,36 +172,30 @@ end)
 --------------------------------------------------------------------------------
 function M.OnInit(dbref)
     db = dbref
-    if not db.trainer.seeded then
-        if wt and wt.SpellsByLevel then
-            for _, entries in pairs(wt.SpellsByLevel) do
-                for _, entry in ipairs(entries) do
-                    if entry.train then
-                        local norm = NormalizeName(HA.Spell.Name(entry.id))
-                        if norm and not Contains(norm) then
-                            table.insert(db.trainer.spells, norm)
-                        end
-                    end
-                end
+    db.trainer.optOut = db.trainer.optOut or {}
+    db.trainer.extra = db.trainer.extra or {}
+
+    -- One-time migration off the old account-wide snapshot model. Defaults are
+    -- now dynamic, so we keep only names that aren't a current-class default as
+    -- user extras (e.g. professions) and drop the obsolete seed bookkeeping.
+    if type(db.trainer.spells) == "table" then
+        for _, name in ipairs(db.trainer.spells) do
+            if type(name) == "string" and not ClassDefaults()[name] then
+                db.trainer.extra[name] = true
             end
         end
-        db.trainer.seeded = true
+        db.trainer.spells = nil
     end
+    db.trainer.seeded = nil
+    db.trainer.seededClasses = nil
 end
 
-local enableCB, listFS, spellCheckboxes
+local enableCB, spellCheckboxes
 
 local function RefreshList()
-    if listFS then
-        if #db.trainer.spells == 0 then
-            listFS:SetText("|cff888888(none)|r")
-        else
-            listFS:SetText(table.concat(db.trainer.spells, ", "))
-        end
-    end
     if spellCheckboxes then
         for _, cb in ipairs(spellCheckboxes) do
-            cb:SetChecked(Contains(cb.norm))
+            cb:SetChecked(IsWhitelisted(cb.norm))
         end
     end
 end
@@ -237,15 +265,7 @@ local function BuildSpellListPopup()
                 cb.Text:SetText(iconStr .. name .. ("  |cff888888(%d)|r"):format(entry.id))
                 cb.norm = name:lower()
                 cb:SetScript("OnClick", function(self)
-                    if self:GetChecked() then
-                        if not Contains(cb.norm) then
-                            table.insert(db.trainer.spells, cb.norm)
-                        end
-                    else
-                        for i, v in ipairs(db.trainer.spells) do
-                            if v == cb.norm then table.remove(db.trainer.spells, i) break end
-                        end
-                    end
+                    SetWhitelisted(cb.norm, self:GetChecked() and true or false)
                     RefreshList()
                 end)
                 spellCheckboxes[#spellCheckboxes + 1] = cb
@@ -280,20 +300,9 @@ function M.BuildOptions(panel, anchor)
         db.trainer.enabled = self:GetChecked() and true or false
     end)
 
-    local listLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    listLabel:SetPoint("TOPLEFT", enableCB, "BOTTOMLEFT", 0, -16)
-    listLabel:SetText("Current whitelist:")
-
-    listFS = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    listFS:SetPoint("TOPLEFT", listLabel, "BOTTOMLEFT", 0, -4)
-    listFS:SetWidth(420)
-    listFS:SetJustifyH("LEFT")
-    listFS:SetJustifyV("TOP")
-    listFS:SetHeight(40)
-
     local listBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     listBtn:SetSize(200, 24)
-    listBtn:SetPoint("TOPLEFT", listFS, "BOTTOMLEFT", 0, -8)
+    listBtn:SetPoint("TOPLEFT", enableCB, "BOTTOMLEFT", 0, -16)
     listBtn:SetText("Class spell list...")
     listBtn:SetScript("OnClick", function()
         local p = BuildSpellListPopup()
@@ -337,13 +346,16 @@ function M.HandleSlash(cmd, rest)
             print("|cff33ff99AloiseAuras|r: " .. msg)
         end
     elseif sub == "list" or sub == "" then
-        if #db.trainer.spells == 0 then
+        local list = EffectiveList()
+        if #list == 0 then
             print("|cff33ff99AloiseAuras|r: trainer whitelist is empty.")
         else
-            print("|cff33ff99AloiseAuras|r: trainer whitelist: " .. table.concat(db.trainer.spells, ", "))
+            print("|cff33ff99AloiseAuras|r: trainer whitelist: " .. table.concat(list, ", "))
         end
     elseif sub == "clear" then
-        wipe(db.trainer.spells)
+        wipe(db.trainer.extra)
+        wipe(db.trainer.optOut)
+        for name in pairs(ClassDefaults()) do db.trainer.optOut[name] = true end
         RefreshList()
         print("|cff33ff99AloiseAuras|r: trainer whitelist cleared.")
     elseif sub == "on" then

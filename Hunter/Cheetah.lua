@@ -7,6 +7,7 @@
 
 local HA = AloiseAuras
 local M = {}
+M.class = "HUNTER"
 
 local CHEETAH_SPELL_ID = 5118
 
@@ -370,13 +371,17 @@ function M.RefreshOptions()
     _G[sizeSlider:GetName() .. "Text"]:SetText("Icon size: " .. db.icon.size)
 end
 
+function M.SetUnlocked(on)
+    if icon then SetConfigMode(on) end
+end
+
 function M.HandleSlash(cmd)
     if cmd == "unlock" then
-        SetConfigMode(true)
+        M.SetUnlocked(true)
         print("|cff33ff99AloiseAuras|r: icon unlocked. Drag to move.")
         return true
     elseif cmd == "lock" then
-        SetConfigMode(false)
+        M.SetUnlocked(false)
         print("|cff33ff99AloiseAuras|r: icon locked.")
         return true
     end
