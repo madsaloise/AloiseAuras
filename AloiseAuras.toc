@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: AloiseAuras
-## Notes: Utility modules including Hunter-specific auras, tracking auto-swap, trainer auto-buy, and ammo restock.
+## Notes: Utility modules including Hunter-specific auras, target debuff trackers, tracking auto-swap, trainer auto-buy, and ammo restock.
 ## Author: AloiseAuras
 ## Version: 1.3.0
 ## SavedVariables: AloiseAurasDB
@@ -14,5 +14,6 @@ Hunter\Tracking.lua
 Hunter\Ammo.lua
 Modules\Trainer.lua
 Modules\AuraTracker.lua
+Modules\TargetDebuffTracker.lua
 Modules\configSetup.lua
 Modules\Setup.lua

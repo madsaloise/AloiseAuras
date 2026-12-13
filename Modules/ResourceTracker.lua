@@ -30,6 +30,7 @@ local db
 local frame
 local enableCB
 local powerUnavailableReported = false
+local unlocked = false
 
 local MANA_CLASSES = {
     DRUID = true, PALADIN = true, PRIEST = true, SHAMAN = true,
@@ -141,7 +142,7 @@ local function SetEnabled(enabled)
     db.druidResources.enabled = enabled and true or false
     if db.druidResources.enabled then
         Update()
-    else
+    elseif not unlocked then
         frame:Hide()
     end
     if enableCB then enableCB:SetChecked(db.druidResources.enabled) end
@@ -202,6 +203,19 @@ local function BuildFrame()
         db.druidResources.y = y
     end)
     frame:RegisterForDrag("LeftButton")
+
+    -- Highlight and hint shown only while unlocked; drawn above the bars.
+    frame.mover = CreateFrame("Frame", nil, frame)
+    frame.mover:SetAllPoints(frame)
+    frame.mover:SetFrameLevel(frame:GetFrameLevel() + 10)
+    frame.mover:EnableMouse(false)
+    local highlight = frame.mover:CreateTexture(nil, "OVERLAY")
+    highlight:SetAllPoints()
+    highlight:SetColorTexture(0.2, 0.6, 1, 0.35)
+    local label = frame.mover:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    label:SetPoint("BOTTOM", frame, "TOP", 0, 4)
+    label:SetText("Resource bars (drag to move)")
+    frame.mover:Hide()
 end
 
 function M.OnInit(dbref)
@@ -243,7 +257,18 @@ function M.RefreshOptions()
 end
 
 function M.SetUnlocked(on)
-    if frame then frame:EnableMouse(on) end
+    if not frame then return end
+    unlocked = on and true or false
+    frame:EnableMouse(unlocked)
+    frame.mover:SetShown(unlocked)
+    if unlocked then
+        -- Shown even when disabled or before power data exists, so it can be grabbed.
+        frame:Show()
+    elseif db.druidResources.enabled then
+        Update()
+    else
+        frame:Hide()
+    end
 end
 
 function M.HandleSlash(cmd, rest)
