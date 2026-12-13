@@ -11,10 +11,12 @@
 
 local HA = AloiseAuras
 local wt = HA.private
-local M = { class = "ROGUE" }
+local M = {}
 
 --------------------------------------------------------------------------------
 -- Rules: add a rule by adding one entry.
+--   class  = class token the rule applies to (e.g. "ROGUE", "DRUID"); rules
+--            for other classes are ignored
 --   label  = display name for status output
 --   buffs  = buff spell IDs (any rank); EllesmereUI entries are also matched
 --            by the spell name of these IDs, so other ranks are found too
@@ -22,10 +24,19 @@ local M = { class = "ROGUE" }
 --            talent is taken in your committed build
 --------------------------------------------------------------------------------
 local rules = {
-    { label = "Slice and Dice", buffs = { 5171, 6774 }, talent = 16511 }, -- Hemorrhage
-    { label = "Rupture", buffs = { 1943, 8639, 8640, 11273, 11274, 11275 }, talent = 13877 }, -- Blade Flurry
-    { label = "Garrote", buffs = { 703, 8631, 8632, 8633, 11289, 11290 }, talent = 13877 }, -- Blade Flurry
+    { class = "ROGUE", label = "Slice and Dice", buffs = { 5171, 6774 }, talent = 16511 }, -- Hemorrhage
+    { class = "ROGUE", label = "Rupture", buffs = { 1943, 8639, 8640, 11273, 11274, 11275 }, talent = 13877 }, -- Blade Flurry
+    { class = "ROGUE", label = "Garrote", buffs = { 703, 8631, 8632, 8633, 11289, 11290 }, talent = 13877 }, -- Blade Flurry
 }
+
+-- The rules for the current character's class.
+local function ClassRules()
+    local list = {}
+    for _, rule in ipairs(rules) do
+        if rule.class == wt.currentClass then list[#list + 1] = rule end
+    end
+    return list
+end
 
 local BAR_KEY = "buffs"
 local NONE = "__none" -- saved marker for "no per-icon value" (nil can't be stored)
@@ -156,7 +167,7 @@ local function Apply()
 
     local changed = 0
     local nodes = ReadTalentNodes()
-    for _, rule in ipairs(rules) do
+    for _, rule in ipairs(ClassRules()) do
         local hide = Talented(rule, nodes)
         for _, key in ipairs(MatchingKeys(rule, store)) do
             local entry = store[key]
@@ -206,7 +217,7 @@ for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "SPELLS_CH
     pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event)
-    if wt.currentClass ~= M.class then return end
+    if #ClassRules() == 0 then return end
     if event == "PLAYER_REGEN_ENABLED" then
         if pending then pending = false; Schedule() end
         return
@@ -248,6 +259,7 @@ local function SetEnabled(on)
 end
 
 function M.BuildOptions(panel, anchor)
+    if #ClassRules() == 0 then return anchor end
     local header = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     header:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -20)
     header:SetText("EllesmereUI buff rules")
@@ -270,6 +282,11 @@ function M.RefreshOptions()
 end
 
 local function Status()
+    local classRules = ClassRules()
+    if #classRules == 0 then
+        Print(("buff rules: no rules for %s."):format(tostring(wt.currentClass)))
+        return
+    end
     local ns = EUI()
     if not ns then
         Print("buff rules: EllesmereUI Cooldown Manager not found (or its internals changed).")
@@ -281,7 +298,7 @@ local function Status()
     Print(("buff rules: %s, spec %s, EllesmereUI buff settings %s, talent tree %s"):format(
         db.euiBuffRules.enabled and "enabled" or "disabled", tostring(specKey), store and "found" or "missing",
         nodes and "read" or "unreadable (using spell check)"))
-    for _, rule in ipairs(rules) do
+    for _, rule in ipairs(classRules) do
         local keys = store and MatchingKeys(rule, store) or {}
         local parts = {}
         for _, key in ipairs(keys) do
