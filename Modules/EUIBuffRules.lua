@@ -15,19 +15,16 @@ local M = { class = "ROGUE" }
 
 --------------------------------------------------------------------------------
 -- Rules: add a rule by adding one entry.
---   label   = display name for status output
---   buffs   = buff spell IDs (any rank); EllesmereUI entries are also matched
---             by the spell name of these IDs, so other ranks are found too
---   talents = talent spell IDs; the buff is hidden while any of them is known
---   conds   = optional EllesmereUI talent conditions instead of talents, same
---             format as its cooldown icons: { { nodeID = n, taken = true }, ... };
---             the buff is hidden while they all hold (checked by EllesmereUI's
---             own EllesmereUI.TalentConditionsHold)
+--   label  = display name for status output
+--   buffs  = buff spell IDs (any rank); EllesmereUI entries are also matched
+--            by the spell name of these IDs, so other ranks are found too
+--   talent = the talent's spell ID (any rank); the buff is hidden while that
+--            talent is taken in your committed build
 --------------------------------------------------------------------------------
 local rules = {
-    { label = "Slice and Dice", buffs = { 5171, 6774 }, talents = { 16511, 17347, 17348 } }, -- Hemorrhage
-    { label = "Rupture", buffs = { 1943, 8639, 8640, 11273, 11274, 11275 }, talents = { 13877 } }, -- Blade Flurry
-    { label = "Garrote", buffs = { 703, 8631, 8632, 8633, 11289, 11290 }, talents = { 13877 } }, -- Blade Flurry
+    { label = "Slice and Dice", buffs = { 5171, 6774 }, talent = 16511 }, -- Hemorrhage
+    { label = "Rupture", buffs = { 1943, 8639, 8640, 11273, 11274, 11275 }, talent = 13877 }, -- Blade Flurry
+    { label = "Garrote", buffs = { 703, 8631, 8632, 8633, 11289, 11290 }, talent = 13877 }, -- Blade Flurry
 }
 
 local BAR_KEY = "buffs"
@@ -64,17 +61,64 @@ local function Known(id)
     return false
 end
 
-local function Talented(rule)
-    if rule.conds then
-        local hold = EllesmereUI and EllesmereUI.TalentConditionsHold
-        if not hold then return false end
-        local ok, v = pcall(hold, rule.conds)
-        return ok and v == true
-    end
-    for _, id in ipairs(rule.talents or {}) do
-        if Known(id) then return true end
-    end
-    return false
+-- Committed state only, the same test EllesmereUI's talent conditions use: a
+-- pick staged in the talent UI but not applied does not count. A granted rank
+-- (activeRank above ranksPurchased) cannot be staged, so it counts.
+local function NodeTaken(info)
+    local committed = info.entryIDsWithCommittedRanks
+    if committed and #committed > 0 then return true end
+    return (info.activeRank or 0) > (info.ranksPurchased or 0)
+end
+
+-- Reads the active talent build: talent spell name -> { nodeID, taken }.
+-- On WoW Forever the three vanilla trees are groups in the config's one trait
+-- tree; other clients may list several trees, so every tree is read. Matching
+-- by name covers every rank of a talent. Returns nil if the build is unreadable.
+local function ReadTalentNodes()
+    if not (C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo) then return nil end
+    local ok, result = pcall(function()
+        local configID = C_ClassTalents.GetActiveConfigID()
+        local config = configID and C_Traits.GetConfigInfo(configID)
+        if not config or not config.treeIDs then return nil end
+        local nodes = {}
+        for _, treeID in ipairs(config.treeIDs) do
+            for _, nodeID in ipairs(C_Traits.GetTreeNodes(treeID) or {}) do
+                local info = C_Traits.GetNodeInfo(configID, nodeID)
+                if info and info.isVisible then
+                    for _, entryID in ipairs(info.entryIDs or {}) do
+                        local entry = C_Traits.GetEntryInfo(configID, entryID)
+                        local def = entry and entry.definitionID and C_Traits.GetDefinitionInfo(entry.definitionID)
+                        local name = def and def.spellID and HA.Spell.Name(def.spellID)
+                        if name then
+                            local committed = info.entryIDsWithCommittedRanks
+                            local taken
+                            if #(info.entryIDs or {}) > 1 then
+                                -- Choice node: only the picked side counts.
+                                taken = committed and committed[1] == entryID or false
+                            else
+                                taken = NodeTaken(info)
+                            end
+                            local prev = nodes[name]
+                            if not prev or (taken and not prev.taken) then
+                                nodes[name] = { nodeID = nodeID, taken = taken }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return next(nodes) and nodes or nil
+    end)
+    return ok and result or nil
+end
+
+-- Returns taken (bool) and how it was decided: "node <id>" or "spell".
+local function Talented(rule, nodes)
+    local name = HA.Spell.Name(rule.talent)
+    local node = nodes and name and nodes[name]
+    if node then return node.taken, "node " .. node.nodeID end
+    -- Fallback when the talent build cannot be read or has no such talent.
+    return Known(rule.talent), "spell"
 end
 
 -- EllesmereUI keys per-icon entries by spell ID (or "c"..cooldownID for a few
@@ -111,8 +155,9 @@ local function Apply()
     local saved = savedAll[specKey]
 
     local changed = 0
+    local nodes = ReadTalentNodes()
     for _, rule in ipairs(rules) do
-        local hide = Talented(rule)
+        local hide = Talented(rule, nodes)
         for _, key in ipairs(MatchingKeys(rule, store)) do
             local entry = store[key]
             local current = rawget(entry, "alwaysShow")
@@ -232,16 +277,20 @@ local function Status()
     end
     local specKey = ns.GetActiveSpecKey()
     local store = ns.GetSpellSettingsStore(BAR_KEY)
-    Print(("buff rules: %s, spec %s, EllesmereUI buff settings %s"):format(
-        db.euiBuffRules.enabled and "enabled" or "disabled", tostring(specKey), store and "found" or "missing"))
+    local nodes = ReadTalentNodes()
+    Print(("buff rules: %s, spec %s, EllesmereUI buff settings %s, talent tree %s"):format(
+        db.euiBuffRules.enabled and "enabled" or "disabled", tostring(specKey), store and "found" or "missing",
+        nodes and "read" or "unreadable (using spell check)"))
     for _, rule in ipairs(rules) do
         local keys = store and MatchingKeys(rule, store) or {}
         local parts = {}
         for _, key in ipairs(keys) do
             parts[#parts + 1] = ("%d=%s"):format(key, tostring(rawget(store[key], "alwaysShow")))
         end
-        Print(("  %s: talent %s -> %s; entries: %s"):format(rule.label,
-            Talented(rule) and "taken" or "not taken", Talented(rule) and "hide" or "show",
+        local taken, how = Talented(rule, nodes)
+        Print(("  %s: %s %s (%s) -> %s; entries: %s"):format(rule.label,
+            HA.Spell.Name(rule.talent) or ("talent " .. rule.talent), taken and "taken" or "not taken", how,
+            taken and "hide" or "show",
             #parts > 0 and table.concat(parts, ", ") or "none (set Always Show Buff on it in EllesmereUI)"))
     end
 end
