@@ -15,5 +15,6 @@ Hunter\Ammo.lua
 Modules\Trainer.lua
 Modules\AuraTracker.lua
 Modules\TargetDebuffTracker.lua
+Modules\EUIBuffRules.lua
 Modules\configSetup.lua
 Modules\Setup.lua
